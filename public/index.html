@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HSA Expense Tracker — sample data</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 880px; padding: 0 1rem; color: #16130e; background: #f6f4ef; }
+  h1 { margin-bottom: .25rem; }
+  .sub { color: #555; }
+  .cards { display: flex; flex-wrap: wrap; gap: 1rem; margin: 1rem 0; }
+  .card { background: #fff; border: 1px solid #16130e; padding: 1rem; min-width: 170px; }
+  .card b { display: block; font-size: 1.4rem; }
+  table { width: 100%; border-collapse: collapse; background: #fff; }
+  th, td { border: 1px solid #ccc; padding: .5rem; text-align: left; font-size: .95rem; }
+  .warn { color: #c8102e; font-weight: 600; }
+  label { margin-right: 1rem; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 3px solid #c8102e; outline-offset: 2px; }
+</style>
+</head>
+<body>
+<h1>HSA Expense Tracker</h1>
+<p class="sub">Sample/fake data only — not tax or medical advice. By Venkata Lakshmi Kothapalli, Full Stack Developer (United States).</p>
+<div class="cards" id="summary" aria-live="polite"></div>
+<p>
+  <label>Status
+    <select id="status">
+      <option value="">All</option><option>pending</option><option>approved</option>
+      <option>reimbursed</option><option>denied</option>
+    </select>
+  </label>
+  <label>Search <input id="q" type="search" placeholder="provider or note"></label>
+</p>
+<table>
+  <caption>Sample HSA expenses with eligibility and receipt warnings (text, not colour alone)</caption>
+  <thead><tr><th>Date</th><th>Provider</th><th>Category</th><th>Amount</th><th>Status</th><th>Warnings</th><th>Action</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+<p id="msg" aria-live="polite"></p>
+<script>
+const money = (c) => "$" + (c / 100).toLocaleString("en-US", { minimumFractionDigits: 2 });
+async function loadSummary() {
+  const s = await (await fetch("/api/summary")).json();
+  document.getElementById("summary").innerHTML = [
+    ["Balance", money(s.balanceCents)],
+    ["Available after approved", money(s.availableAfterApprovedCents)],
+    ["Pending eligible", money(s.pendingEligibleCents)],
+    ["Contribution room (sample limit)", money(s.contributionRoomCents) + " · " + s.contributionPercentUsed + "% used"],
+  ].map(([k, v]) => `<div class="card"><span>${k}</span><b>${v}</b></div>`).join("");
+}
+async function load() {
+  const status = document.getElementById("status").value;
+  const q = document.getElementById("q").value;
+  const params = new URLSearchParams();
+  if (status) params.set("status", status);
+  if (q) params.set("q", q);
+  const { expenses } = await (await fetch("/api/expenses?" + params)).json();
+  document.getElementById("rows").innerHTML = expenses.map((e) => `<tr>
+    <td>${e.date}</td><td>${e.provider}</td><td>${e.category}${e.eligible ? "" : " (ineligible)"}</td>
+    <td>${money(e.amountCents)}</td><td>${e.status}</td>
+    <td class="warn">${e.warnings.join("; ")}</td>
+    <td>${e.status === "pending" ? `<button data-act="approve" data-id="${e.id}">Approve</button>` : ""}
+        ${e.status === "approved" ? `<button data-act="reimburse" data-id="${e.id}">Reimburse</button>` : ""}</td>
+  </tr>`).join("");
+}
+document.getElementById("rows").addEventListener("click", async (ev) => {
+  const btn = ev.target.closest("button[data-act]");
+  if (!btn) return;
+  const res = await fetch(`/api/expenses/${btn.dataset.id}/transition`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: btn.dataset.act }),
+  });
+  const body = await res.json();
+  document.getElementById("msg").textContent = res.ok
+    ? `${body.id} is now ${body.status}.` : `Could not update: ${body.error}`;
+  await loadSummary(); await load();
+});
+document.getElementById("status").addEventListener("change", load);
+document.getElementById("q").addEventListener("input", load);
+loadSummary(); load();
+</script>
+</body>
+</html>
